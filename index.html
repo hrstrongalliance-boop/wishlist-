@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Christmas Wishlist</title>
+<style>
+body { margin: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; line-height: 1.4; }
+main { max-width: 480px; margin: 0 auto; padding: 24px 16px; }
+h1 { font-size: 1.5rem; margin: 0 0 4px; }
+h2 { font-size: 1.1rem; margin: 28px 0 8px; }
+p.sub { margin: 0 0 20px; }
+label { display: block; font-weight: bold; margin: 16px 0 6px; }
+input[type="text"] { width: 100%; box-sizing: border-box; padding: 10px; font-size: 1rem; color: #000; background: #fff; border: 2px solid #000; border-radius: 0; }
+input[type="text"]:focus { outline: 2px solid #000; outline-offset: 2px; }
+button { margin: 20px 8px 0 0; padding: 10px 20px; font-size: 1rem; font-weight: bold; color: #fff; background: #000; border: 2px solid #000; border-radius: 0; cursor: pointer; }
+button.alt { color: #000; background: #fff; }
+button.small { margin: 8px 0 0; padding: 4px 10px; font-size: .85rem; }
+button:disabled { opacity: .5; cursor: default; }
+.box { margin-top: 16px; padding: 12px; border: 2px solid #000; }
+.hist { margin-top: 10px; padding: 10px; border: 1px solid #000; }
+.hist small { display: block; margin-bottom: 4px; }
+.hist ol { margin: 4px 0 0; padding-left: 20px; }
+[hidden] { display: none !important; }
+#msg { margin-top: 16px; font-weight: bold; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Christmas Gift Exchange Wishlist</h1>
+  <p class="sub">Fill in your name and three gift ideas.</p>
+
+  <form id="wishForm">
+    <label for="name">Name</label>
+    <input type="text" id="name" required autocomplete="name">
+
+    <div id="suggest" class="box" hidden>
+      <div>Is this you?</div>
+      <div id="suggestBtns"></div>
+    </div>
+
+    <div id="found" class="box" hidden>
+      We found your saved response<span id="foundCount"></span>. Change the boxes and save to replace it.
+    </div>
+
+    <label for="w1">Wish #1</label>
+    <input type="text" id="w1" required>
+    <label for="w2">Wish #2</label>
+    <input type="text" id="w2" required>
+    <label for="w3">Wish #3</label>
+    <input type="text" id="w3" required>
+
+    <button type="submit" id="saveBtn">Submit</button>
+    <button type="button" class="alt" id="pdfBtn">Download all wishlists (PDF)</button>
+  </form>
+
+  <p id="msg" hidden></p>
+
+  <div id="histWrap" hidden>
+    <h2>Your saved response</h2>
+    <div id="histList"></div>
+  </div>
+</main>
+
+<script>
+// 1) Paste your Google Apps Script Web app URL here (it ends in /exec)
+var SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzMEtK9jS-6CO1RguZDsLSmHQ3lzYLfPnya9Lpj0PCK_9Gj5eckvNIal7O3xb8mJ9MO/exec";
+
+var $ = function (id) { return document.getElementById(id); };
+var hasPrevious = false;
+var selectedName = "";    // saved name the person confirmed is theirs
+var confirmNew = false;   // person clicked "No, I'm new"
+function normName(s) {
+  return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function setMsg(t) { $("msg").textContent = t; $("msg").hidden = !t; }
+function fmt(ts) { try { return new Date(ts).toLocaleString(); } catch (e) { return ""; } }
+function fillForm(d) { $("name").value = d.name || $("name").value; $("w1").value = d.w1 || ""; $("w2").value = d.w2 || ""; $("w3").value = d.w3 || ""; }
+
+function renderHistory(entries) {
+  var list = $("histList"); list.innerHTML = "";
+  entries.forEach(function (h, i) {
+    var div = document.createElement("div"); div.className = "hist";
+    var s = document.createElement("small");
+    s.textContent = (i === 0 ? "Latest · " : "") + "Saved " + fmt(h.ts);
+    div.appendChild(s);
+    var ol = document.createElement("ol");
+    ["w1", "w2", "w3"].forEach(function (k) { var li = document.createElement("li"); li.textContent = h[k] || ""; ol.appendChild(li); });
+    div.appendChild(ol);
+    var b = document.createElement("button"); b.type = "button"; b.className = "alt small"; b.textContent = "Edit this response";
+    b.addEventListener("click", function () { fillForm(h); window.scrollTo(0, 0); setMsg("Editing your saved response. Press Save changes to replace it."); });
+    div.appendChild(b); list.appendChild(div);
+  });
+  $("histWrap").hidden = entries.length === 0;
+  $("found").hidden = entries.length === 0;
+  $("foundCount").textContent = entries.length > 1 ? "" : "";
+  hasPrevious = entries.length > 0;
+  $("saveBtn").textContent = hasPrevious ? "Save changes" : "Submit";
+}
+
+function choose(list) {
+  $("suggest").hidden = true;
+  selectedName = list[0].name;       // edits are saved onto this person's row
+  confirmNew = false;
+  $("name").value = list[0].name;
+  renderHistory(list);
+  fillForm(list[0]);
+}
+
+function showSuggestions(groups) {
+  var box = $("suggestBtns"); box.innerHTML = "";
+  groups.forEach(function (list) {
+    var b = document.createElement("button"); b.type = "button"; b.className = "alt small";
+    b.style.marginRight = "8px";
+    b.textContent = "Yes, I’m " + list[0].name;
+    b.addEventListener("click", function () { setMsg(""); choose(list); });
+    box.appendChild(b);
+  });
+  var no = document.createElement("button"); no.type = "button"; no.className = "alt small";
+  no.textContent = "No, I’m new";
+  no.addEventListener("click", function () {
+    confirmNew = true; selectedName = "";
+    $("suggest").hidden = true; renderHistory([]);
+    setMsg("OK. Fill in your wishes and press Submit to add yourself as a new person.");
+  });
+  box.appendChild(no);
+  $("suggest").hidden = false;
+}
+
+// force = true: always ask "Is this you?" (used when the script finds a similar name)
+async function lookup(force) {
+  var name = $("name").value.trim();
+  if (!name || SCRIPT_URL.indexOf("PASTE_") === 0) return;
+  try {
+    var res = await fetch(SCRIPT_URL + "?action=get&name=" + encodeURIComponent(name));
+    var data = await res.json();
+    var entries = (data && data.entries) || [];
+    var groups = {}, order = [];
+    entries.forEach(function (en) {
+      var k = normName(en.name);
+      if (!groups[k]) { groups[k] = []; order.push(k); }
+      groups[k].push(en);
+    });
+    $("suggest").hidden = true;
+    if (!order.length) { renderHistory([]); return; }
+    var exact = entries.some(function (en) { return en.exact; });
+    if (!force && order.length === 1 && exact) { choose(groups[order[0]]); return; }
+    renderHistory([]);
+    showSuggestions(order.map(function (k) { return groups[k]; }));
+  } catch (err) { setMsg("Could not check for previous responses."); }
+}
+
+// ---------- Download the wishlist as a PDF (no extra libraries needed) ----------
+function pdfEnc(s) {
+  var map = { 8216: 145, 8217: 146, 8220: 147, 8221: 148, 8211: 150, 8212: 151, 8230: 133, 8364: 128 };
+  var out = "";
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i), b = map[c] || c;
+    if (b > 255 || b < 32) b = 63;                       // unsupported character -> ?
+    if (b === 40 || b === 41 || b === 92) out += "\\" + String.fromCharCode(b);
+    else if (b > 126) out += "\\" + ("00" + b.toString(8)).slice(-3);
+    else out += String.fromCharCode(b);
+  }
+  return out;
+}
+
+function pdfWrap(text, max) {
+  var lines = [], line = "";
+  String(text).split(/\s+/).forEach(function (w) {
+    while (w.length > max) {                              // very long word
+      if (line) { lines.push(line); line = ""; }
+      lines.push(w.slice(0, max)); w = w.slice(max);
+    }
+    if ((line + " " + w).trim().length > max) { lines.push(line); line = w; }
+    else line = (line + " " + w).trim();
+  });
+  if (line) lines.push(line);
+  return lines.length ? lines : [""];
+}
+
+function buildPdf(entries) {
+  var pages = [], items = [], y = 720;
+  items.push({ f: "F2", s: 20, y: y, t: "Christmas Gift Exchange Wishlist" }); y -= 24;
+  items.push({ f: "F1", s: 11, y: y, t: entries.length + (entries.length === 1 ? " person" : " people") }); y -= 34;
+
+  entries.forEach(function (en, idx) {
+    var block = [];
+    pdfWrap((idx + 1) + ". " + en.name, 70).forEach(function (l) { block.push({ f: "F2", s: 13, t: l, h: 18 }); });
+    [en.w1, en.w2, en.w3].forEach(function (w, i) {
+      pdfWrap("Wish #" + (i + 1) + ": " + (w || ""), 80).forEach(function (l, k) {
+        block.push({ f: "F1", s: 11, t: (k ? "      " : "    ") + l, h: 15 });
+      });
+    });
+    var height = block.reduce(function (a, b) { return a + b.h; }, 0) + 14;
+    if (y - height < 60) { pages.push(items); items = []; y = 740; }
+    block.forEach(function (b) { items.push({ f: b.f, s: b.s, y: y, t: b.t }); y -= b.h; });
+    y -= 14;
+  });
+  pages.push(items);
+
+  var today = new Date().toLocaleDateString();
+  var streams = pages.map(function (its, i) {
+    its.push({ f: "F1", s: 9, y: 40, t: "Page " + (i + 1) + " of " + pages.length + "   Downloaded " + today });
+    return its.map(function (it) {
+      return "BT /" + it.f + " " + it.s + " Tf 72 " + it.y + " Td (" + pdfEnc(it.t) + ") Tj ET";
+    }).join("\n");
+  });
+
+  var kids = pages.map(function (_, i) { return (5 + 2 * i) + " 0 R"; }).join(" ");
+  var objs = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [" + kids + "] /Count " + pages.length + " >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
+  ];
+  streams.forEach(function (st, i) {
+    objs.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents " + (6 + 2 * i) + " 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>");
+    objs.push("<< /Length " + st.length + " >>\nstream\n" + st + "\nendstream");
+  });
+
+  var pdf = "%PDF-1.4\n", offsets = [];
+  objs.forEach(function (o, i) { offsets.push(pdf.length); pdf += (i + 1) + " 0 obj\n" + o + "\nendobj\n"; });
+  var xref = pdf.length;
+  pdf += "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n";
+  offsets.forEach(function (o) { pdf += ("0000000000" + o).slice(-10) + " 00000 n \n"; });
+  pdf += "trailer\n<< /Size " + (objs.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF";
+
+  var bytes = new Uint8Array(pdf.length);
+  for (var i = 0; i < pdf.length; i++) bytes[i] = pdf.charCodeAt(i) & 255;
+  return new Blob([bytes], { type: "application/pdf" });
+}
+
+$("pdfBtn").addEventListener("click", async function () {
+  if (SCRIPT_URL.indexOf("PASTE_") === 0) { setMsg("Setup needed: paste the Web app URL into SCRIPT_URL."); return; }
+  $("pdfBtn").disabled = true; setMsg("Preparing PDF…");
+  try {
+    var res = await fetch(SCRIPT_URL + "?action=all");
+    var data = await res.json();
+    var entries = (data && data.entries) || [];
+    if (!entries.length) { setMsg("No responses yet."); }
+    else {
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(buildPdf(entries));
+      a.download = "Christmas Wishlist.pdf";
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+      setMsg("");
+    }
+  } catch (err) { setMsg("Could not download the list. Please try again."); }
+  $("pdfBtn").disabled = false;
+});
+
+$("name").addEventListener("input", function () {
+  if (normName($("name").value) !== normName(selectedName)) selectedName = "";
+  confirmNew = false;
+});
+$("name").addEventListener("change", function () { setMsg(""); lookup(false); });
+
+$("wishForm").addEventListener("submit", async function (e) {
+  e.preventDefault();
+  if (SCRIPT_URL.indexOf("PASTE_") === 0) { setMsg("Setup needed: paste the Web app URL into SCRIPT_URL."); return; }
+  var body = {
+    name: $("name").value.trim(), w1: $("w1").value.trim(), w2: $("w2").value.trim(), w3: $("w3").value.trim(),
+    matchedName: selectedName, confirmNew: confirmNew
+  };
+  $("saveBtn").disabled = true; setMsg("Saving…");
+  try {
+    // text/plain avoids a browser preflight request, which Apps Script does not support
+    var res = await fetch(SCRIPT_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) });
+    var data = await res.json();
+    if (data.needsConfirm) {
+      await lookup(true);
+      setMsg("A similar name is already on the list. Choose your name below, or click “No, I’m new”.");
+    } else if (!data.ok) {
+      throw new Error(data.error || "Save failed");
+    } else {
+      setMsg("Saved. You can come back anytime and type your name to edit.");
+      await lookup(false);
+    }
+  } catch (err) { setMsg("Could not save. Please try again."); }
+  $("saveBtn").disabled = false;
+});
+</script>
+</body>
+</html>
